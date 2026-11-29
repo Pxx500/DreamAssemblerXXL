@@ -1,8 +1,8 @@
 {
   "version": "previous_daily",
-  "last_version": "previous_daily",
-  "last_updated": "2026-11-27T12:47:21.767163+00:00",
-  "config": "2.10.0-nightly-2026-11-26",
+  "last_version": "2.9.2",
+  "last_updated": "2026-11-29T11:52:34.945093+00:00",
+  "config": "2.10.0-nightly-2026-11-27-02",
   "github_mods": {
     "AdventureBackpack2": {
       "version": "1.5.1-GTNH",
@@ -101,7 +101,7 @@
       "side": "BOTH"
     },
     "ChiselTones": {
-      "version": "1.3.0-GTNH",
+      "version": "1.3.1-GTNH",
       "side": "BOTH"
     },
     "CodeChickenCore": {
@@ -201,11 +201,11 @@
       "side": "BOTH"
     },
     "GT5-Unofficial": {
-      "version": "5.09.55.43",
+      "version": "5.09.55.46",
       "side": "BOTH"
     },
     "GTNH-TC-Wands": {
-      "version": "1.5.0",
+      "version": "1.5.1",
       "side": "BOTH"
     },
     "GTNHLib": {
@@ -213,7 +213,7 @@
       "side": "BOTH"
     },
     "Hardcore-Ender-Expansion": {
-      "version": "1.14.3-GTNH",
+      "version": "1.14.4-GTNH",
       "side": "BOTH"
     },
     "harvestcraft": {
@@ -221,7 +221,7 @@
       "side": "BOTH"
     },
     "Hodgepodge": {
-      "version": "2.8.10",
+      "version": "2.8.14",
       "side": "BOTH"
     },
     "HoloInventory": {
@@ -325,7 +325,7 @@
       "side": "BOTH"
     },
     "NewHorizonsCoreMod": {
-      "version": "2.10.19",
+      "version": "2.10.20",
       "side": "BOTH"
     },
     "Nodal-Mechanics": {
@@ -333,7 +333,7 @@
       "side": "BOTH"
     },
     "NotEnoughItems": {
-      "version": "2.9.17-GTNH",
+      "version": "2.9.21-GTNH",
       "side": "BOTH"
     },
     "Nuclear-Control": {
@@ -485,7 +485,7 @@
       "side": "BOTH"
     },
     "ThaumicTinkerer": {
-      "version": "2.13.4",
+      "version": "2.13.5",
       "side": "BOTH"
     },
     "TiC-Tooltips": {
@@ -553,7 +553,7 @@
       "side": "BOTH"
     },
     "WitcheryExtras": {
-      "version": "1.5.0",
+      "version": "1.5.1",
       "side": "BOTH"
     },
     "WitchingGadgets": {
@@ -609,7 +609,7 @@
       "side": "BOTH"
     },
     "Controlling": {
-      "version": "2.2.1",
+      "version": "2.2.2",
       "side": "CLIENT"
     },
     "BuildCraftOilTweak": {
@@ -737,7 +737,7 @@
       "side": "BOTH"
     },
     "VendingMachine": {
-      "version": "0.5.4",
+      "version": "0.5.5",
       "side": "BOTH"
     },
     "Freecam": {
@@ -761,7 +761,7 @@
       "side": "BOTH"
     },
     "AspectRecipeIndex": {
-      "version": "1.2.4",
+      "version": "1.2.5",
       "side": "BOTH"
     },
     "GTNH-Credits": {
@@ -805,7 +805,7 @@
       "side": "BOTH"
     },
     "GuideNH": {
-      "version": "1.4.12",
+      "version": "1.4.13",
       "side": "BOTH"
     },
     "Automagy-GTNH": {
@@ -833,11 +833,11 @@
       "side": "BOTH"
     },
     "Applied-Energistics-2-NH": {
-      "version": "1.0.14",
+      "version": "1.0.16",
       "side": "BOTH"
     },
     "Dashboard": {
-      "version": "1.0.26",
+      "version": "1.0.27",
       "side": "CLIENT"
     },
     "TaskNH": {
@@ -845,7 +845,7 @@
       "side": "BOTH"
     },
     "PlanNH": {
-      "version": "0.3.3",
+      "version": "0.3.4",
       "side": "CLIENT"
     },
     "Tempora": {
@@ -858,6 +858,10 @@
     },
     "LiquidLogged": {
       "version": "0.2.6",
+      "side": "BOTH"
+    },
+    "Salis-Arcana": {
+      "version": "1.1.72-GTNH",
       "side": "BOTH"
     }
   },
@@ -976,10 +980,6 @@
     },
     "Mobs Info": {
       "version": "0.6.2",
-      "side": "BOTH"
-    },
-    "Salis Arcana": {
-      "version": "2.10.0",
       "side": "BOTH"
     }
   }
