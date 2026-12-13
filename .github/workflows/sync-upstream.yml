@@ -60,7 +60,8 @@ jobs:
           # GITHUB_TOKEN cannot update workflow files. Keep this fork's versions.
           git restore --source=master --staged --worktree -- .github/workflows
           git add .github/workflows
-          git commit --no-edit
+          # Bot PRs require approval, so run lint and tests on master after the merge.
+          git commit -m "sync upstream master [skip ci]"
           git push --force-with-lease origin sync/upstream-master
 
           pr_number=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
@@ -78,11 +79,12 @@ jobs:
           fi
 
           head_sha=$(git rev-parse HEAD)
-          publish_manifest() {
+          run_post_merge_workflows() {
             for attempt in $(seq 1 60); do
               git fetch origin master
               if git merge-base --is-ancestor "$head_sha" origin/master; then
                 gh workflow run fullpack-manifest.yml --repo "$GITHUB_REPOSITORY" --ref master
+                gh workflow run lint-and-test.yml --repo "$GITHUB_REPOSITORY" --ref master
                 return 0
               fi
               sleep 2
@@ -121,7 +123,7 @@ jobs:
           merge_status=$(jq -r .status <<<"$merge_request")
 
           if [ "$merge_status" = "merged" ] || [ "$merge_status" = "enqueued" ]; then
-            publish_manifest
+            run_post_merge_workflows
             exit $?
           fi
           if [ "$merge_status" != "pending" ]; then
@@ -138,7 +140,7 @@ jobs:
             merge_status=$(jq -r .status <<<"$merge_result")
 
             if [ "$merge_status" = "merged" ] || [ "$merge_status" = "enqueued" ]; then
-              publish_manifest
+              run_post_merge_workflows
               exit $?
             fi
             if [ "$merge_status" = "failed" ]; then
