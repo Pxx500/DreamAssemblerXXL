@@ -1,7 +1,7 @@
 {
   "version": "previous_daily",
   "last_version": "previous_daily",
-  "last_updated": "2026-12-20T09:35:00.799741+00:00",
+  "last_updated": "2026-12-21T10:55:12.840720+00:00",
   "config": "2.10.0-nightly-2026-12-19-03",
   "github_mods": {
     "AdventureBackpack2": {
@@ -181,7 +181,7 @@
       "side": "BOTH"
     },
     "ForgeMultipart": {
-      "version": "2.0.1",
+      "version": "2.0.3",
       "side": "BOTH"
     },
     "Gadomancy": {
@@ -201,7 +201,7 @@
       "side": "BOTH"
     },
     "GT5-Unofficial": {
-      "version": "5.09.55.96",
+      "version": "5.09.55.97",
       "side": "BOTH"
     },
     "GTNH-TC-Wands": {
@@ -325,7 +325,7 @@
       "side": "BOTH"
     },
     "NewHorizonsCoreMod": {
-      "version": "2.10.28",
+      "version": "2.10.30",
       "side": "BOTH"
     },
     "Nodal-Mechanics": {
@@ -353,7 +353,7 @@
       "side": "BOTH"
     },
     "OpenComputers": {
-      "version": "1.13.5-GTNH",
+      "version": "1.13.6-GTNH",
       "side": "BOTH"
     },
     "OpenModsLib": {
@@ -681,7 +681,7 @@
       "side": "BOTH"
     },
     "Angelica": {
-      "version": "2.2.57",
+      "version": "2.2.59",
       "side": "CLIENT"
     },
     "AkashicTome": {
@@ -701,7 +701,7 @@
       "side": "BOTH"
     },
     "MatterManipulator": {
-      "version": "0.2.12-GTNH",
+      "version": "0.2.13-GTNH",
       "side": "BOTH"
     },
     "Darkerer": {
@@ -862,6 +862,10 @@
     },
     "Salis-Arcana": {
       "version": "1.1.74-GTNH",
+      "side": "BOTH"
+    },
+    "sparkNH": {
+      "version": "1.0.5",
       "side": "BOTH"
     }
   },
