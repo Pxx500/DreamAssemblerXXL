@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from daxxl.assembler.downloader import get_asset_version_cache_location
 from daxxl.assembler.platforms.zip_assembler import ZipAssembler
-from daxxl.defs import CACHE_DIR, Side
+from daxxl.defs import CACHE_DIR, DevRelease, Side
 from daxxl.models.gtnh_version import ExtraAsset, GTNHVersion
 from daxxl.models.mod_info import GTNHModInfo
 from daxxl.models.versionable import Versionable
@@ -122,7 +122,7 @@ def build_fullpack_manifest(
 
     return {
         "version": 1,
-        "dailyBuild": assembler.context.assets.latest_successful_daily,
+        "dailyBuild": assembler.context.counter.get_last_successful_dev_build_id(DevRelease.DAILY),
         "files": files,
         "archives": archives,
         "textFiles": text_files,
@@ -175,7 +175,7 @@ def _download_url(asset: Versionable, version: GTNHVersion) -> str:
         if asset.private:
             url = version.maven_url
         else:
-            url = version.browser_download_url if asset.is_github() else version.download_url
+            url = version.jar_page if asset.is_github() else version.jar_url
     else:
         url = version.download_url if asset.private else version.browser_download_url
     if url is None:

@@ -13,7 +13,6 @@ from daxxl.app_context import AppContext
 from daxxl.assembler import downloader
 from daxxl.assembler.platforms import zip_assembler
 from daxxl.cli import generate_fullpack_manifest as generator
-from daxxl.models.mod_version_info import ModVersionInfo
 from daxxl.services.release_service import ReleaseService
 
 
@@ -30,13 +29,13 @@ def test_missing_daily_mod_version_stops_generation_before_writing_manifests(tmp
         async with httpx.AsyncClient() as client:
             release = AppContext(client).release_service.get_release("daily")
             assert release is not None
-        release.github_mods = {"lwjgl3ify": ModVersionInfo(version="999.0.0")}
-        release.external_mods = {}
+        assert release.mods is not None
+        release.mods["lwjgl3ify"].version_tag = "999.0.0"
         monkeypatch.setattr(ReleaseService, "get_release", lambda _service, _name: release)
 
         result = await CliRunner().invoke(generator.generate_fullpack_manifest)
         assert result.exit_code == 1, result.output
-        assert "lwjgl3ify:999.0.0" in result.output
+        assert "version '999.0.0' not found for mod 'lwjgl3ify'" in result.output
         assert not (tmp_path / "fullpack").exists()
 
     asyncio.run(run())
@@ -84,8 +83,8 @@ def test_server_asset_url_changes_with_contents_but_not_file_timestamps(tmp_path
             context = AppContext(client)
             release = context.release_service.get_release("daily")
             assert release is not None
-            release.github_mods = {"lwjgl3ify": release.github_mods["lwjgl3ify"]}
-            release.external_mods = {}
+            assert release.mods is not None
+            release.mods = {"lwjgl3ify": release.mods["lwjgl3ify"]}
             monkeypatch.setattr(ReleaseService, "get_release", lambda _service, _name: release)
             assembler = zip_assembler.ZipAssembler(context, release)
             config_path = downloader.get_asset_version_cache_location(*assembler.get_config())

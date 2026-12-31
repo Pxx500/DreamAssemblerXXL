@@ -12,7 +12,7 @@ from daxxl import fullpack_manifest as fullpack
 from daxxl.app_context import AppContext
 from daxxl.assembler import downloader
 from daxxl.assembler.platforms.zip_assembler import ZipAssembler
-from daxxl.defs import Side
+from daxxl.defs import DevRelease, Side
 from daxxl.fullpack_manifest import write_fullpack_manifest
 
 
@@ -105,6 +105,7 @@ def test_daily_manifest_writes_a_matching_fullpack_installation_plan(
 
     assert set(plan) == {"version", "dailyBuild", "files", "archives", "textFiles"}
     assert plan["version"] == 1
+    assert plan["dailyBuild"] == context.counter.get_last_successful_dev_build_id(DevRelease.DAILY)
 
     files = plan["files"]
     assert isinstance(files, list)
@@ -114,7 +115,8 @@ def test_daily_manifest_writes_a_matching_fullpack_installation_plan(
     for mod, version in resolved_mods:
         assert version.filename is not None
         entry = files_by_path[f"mods/{version.filename}"]
-        expected_url = version.maven_url if mod.private else version.browser_download_url if mod.is_github() else version.download_url
+        assert version.origin is not None
+        expected_url = version.maven_url if mod.private else version.origin.browser_download_url if mod.is_github() else version.origin.download_url
         assert entry["url"] == expected_url
 
         if mod.is_github():

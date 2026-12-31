@@ -2,6 +2,13 @@ name: Full-pack manifest
 
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/fullpack-manifest.yml
+      - src/daxxl/cli/*fullpack_manifest.py
+      - src/daxxl/fullpack_*.py
+      - src/daxxl/services/nexus.py
   schedule:
     - cron: '17 * * * *'
 
@@ -45,14 +52,14 @@ jobs:
 
           # Use the input files committed together by the official daily build.
           commit=$(git log -1 --format=%H --author='github-actions\[bot\]' \
-            --grep="^Upload daily changelog from daily [0-9]* to $build$" \
-            -- releases/manifests/daily.json)
+            --grep="^Accept daily ${tag#daily-}$" -- automated-builds-metadata/daily.json)
           if [[ -z "$commit" ]]; then
             echo "Daily $build data has not reached this checkout yet" >&2
             exit 1
           fi
-          git restore --source="$commit" -- gtnh-assets.json releases/manifests/daily.json
-          jq -e --argjson build "$build" '.latest_successful_daily == $build' gtnh-assets.json > /dev/null
+          git restore --source="$commit" -- catalog automated-builds-metadata/daily.json \
+            releases/manifests/daily.json gtnh-modpack.json server_assets
+          jq -e --argjson build "$build" '.latest_successful == $build' automated-builds-metadata/daily.json > /dev/null
           echo "build=$build" >> "$GITHUB_OUTPUT"
 
       - name: Install uv
