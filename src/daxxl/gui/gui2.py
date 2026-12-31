@@ -196,8 +196,10 @@ def text_view(parent: ttk.Frame | Toplevel, height: int = 10, width: int = 80) -
             target.focus_set()
         return "break"
 
-    for key in ("<Tab>", "<Shift-Tab>", "<ISO_Left_Tab>"):
-        text.bind(key, traverse)
+    text.bind("<Tab>", traverse)
+    text.bind("<Shift-Tab>", traverse)
+    if text.tk.call("tk", "windowingsystem") == "x11":
+        text.bind("<ISO_Left_Tab>", traverse)
     return text
 
 
