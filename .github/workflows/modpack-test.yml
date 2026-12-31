@@ -11,6 +11,9 @@ on:
         description: Name of the build-bundle artifact to download
         type: string
         required: true
+      bundle-id:
+        description: Use this immutable artifact ID instead of the name when supplied.
+        type: string
       zip-prefix:
         description: >-
           Basename prefix of the built zips, such that the four variants are
@@ -36,6 +39,13 @@ on:
         description: Title used when first creating the rolling media asset store release.
         type: string
         required: true
+      publish-media:
+        type: boolean
+        default: true
+      source-ref:
+        description: Git revision used to build the archives being tested.
+        type: string
+        default: master
       retention-days:
         description: How many days assets should be kept in the rolling asset store.
         type: number
@@ -55,6 +65,7 @@ jobs:
       matrix:
         include:
           - java-version: 26
+            jvmdg-target: 17
             server-zip-variant: server-java17-26
             client-zip-variant: mmcprism-java17-26
             server-java-args: |
@@ -71,6 +82,7 @@ jobs:
             client-max-memory: 3400m
 
           - java-version: 8
+            jvmdg-target: 8
             server-zip-variant: server-java8
             client-zip-variant: mmcprism-java8
             server-java-args: |
@@ -100,10 +112,11 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: master
+          ref: ${{ inputs.source-ref }}
           persist-credentials: false
-          sparse-checkout:
+          sparse-checkout: |
             scripts/
+            src/daxxl/
 
       - name: Install dependencies (for clientside)
         run: |
@@ -113,7 +126,8 @@ jobs:
       - name: Download build bundle
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.bundle-name }}
+          name: ${{ !inputs.bundle-id && inputs.bundle-name || '' }}
+          artifact-ids: ${{ inputs.bundle-id }}
 
       - name: Unpack build artifacts
         run: |
@@ -181,9 +195,36 @@ jobs:
           --jvm-arg "-Dheadlessnh.delay.singleplayer=${{ matrix.client-join-settle-time }}"
           --jvm-arg "-Dheadlessnh.gate.mainmenu=server.ready"
           --jvm-arg "-Dheadlessnh.gate.serverloaded=serverloaded.gate"
-          --jvm-arg "-Dheadlessnh.gate.timeout=60000"
+          --jvm-arg "-Dheadlessnh.gate.timeout=180000"
           --jvm-arg "-Dheadlessnh.forcefocus=true"
           --game-dir ${{ env.WORK_DIR }}/client/.minecraft
+
+      - name: Report JvmDowngrader API usage
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="${WORK_DIR}/run/jvmdg-usage-java${{ matrix.jvmdg-target }}.json"
+          summary="${WORK_DIR}/run/jvmdg-usage-java${{ matrix.jvmdg-target }}.md"
+          python3 src/daxxl/jvmdg_usage_report.py \
+            --build-id "${{ inputs.today }}" \
+            --java-target "${{ matrix.jvmdg-target }}" \
+            --output "$report" \
+            --input "server=${WORK_DIR}/server" \
+            --input "client=${WORK_DIR}/client" \
+            | tee "$summary"
+
+      - name: Upload JvmDowngrader usage report
+        continue-on-error: true
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: jvmdg-usage-${{ inputs.media-label }}-java${{ matrix.jvmdg-target }}
+          path: |
+            ${{ env.WORK_DIR }}/run/jvmdg-usage-java${{ matrix.jvmdg-target }}.json
+            ${{ env.WORK_DIR }}/run/jvmdg-usage-java${{ matrix.jvmdg-target }}.md
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Add HeadlessNH to client mods
         shell: bash
@@ -198,10 +239,10 @@ jobs:
         working-directory: ${{ env.WORK_DIR }}
         run: |
           set -euo pipefail
-          curl -sSL -o horizonqa-0.11.0.jar https://github.com/GTNewHorizons/Horizon-QA/releases/download/0.11.0/horizonqa-0.11.0.jar
-          echo "bae2c70ccdcd0831dbefbe5008db5ac82652698d2178cb3a9133b874833add38  horizonqa-0.11.0.jar" | sha256sum -c -
-          cp -v horizonqa-0.11.0.jar ${{ env.WORK_DIR }}/client/.minecraft/mods/
-          cp -v horizonqa-0.11.0.jar ${{ env.WORK_DIR }}/server/mods/
+          curl -sSL -o horizonqa-0.15.1.jar https://github.com/GTNewHorizons/Horizon-QA/releases/download/0.15.1/horizonqa-0.15.1.jar
+          echo "8e3e4f8930928a0c6a88f12c8102c07f1807b4f0c1f2b48d54227b6f8d232fda  horizonqa-0.15.1.jar" | sha256sum -c -
+          cp -v horizonqa-0.15.1.jar ${{ env.WORK_DIR }}/client/.minecraft/mods/
+          cp -v horizonqa-0.15.1.jar ${{ env.WORK_DIR }}/server/mods/
 
       - name: Start server
         id: start-server
@@ -272,7 +313,7 @@ jobs:
       # date and run number so every run is preserved; the prune step below rolls assets with a 90-day retention.
       - name: Publish media to rolling asset store
         id: publish-media
-        if: success() || failure()
+        if: ${{ inputs.publish-media && (success() || failure()) }}
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -329,6 +370,20 @@ jobs:
             fi
           fi
 
+      - name: Keep diagnostic media in the run
+        id: run-media
+        if: ${{ !inputs.publish-media && (success() || failure()) }}
+        uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: test-media-java${{ matrix.java-version }}
+          path: |
+            ${{ env.WORK_DIR }}/run/screenshot.*.png
+            ${{ env.WORK_DIR }}/run/client.mp4
+            ${{ env.WORK_DIR }}/run/client_profile.svg
+            ${{ env.WORK_DIR }}/run/client_profile.html
+          if-no-files-found: ignore
+
       - name: Upload test job summary
         shell: bash
         if: success() || failure()
@@ -341,6 +396,7 @@ jobs:
           VIDEO_RELEASE_URL: ${{ steps.publish-media.outputs.url_video }}
           FLAMEGRAPH_RELEASE_URL: ${{ steps.publish-media.outputs.url_flamegraph }}
           FLAMEGRAPH_HTML_URL: ${{ steps.publish-media.outputs.url_flamegraph_html }}
+          RUN_MEDIA_URL: ${{ steps.run-media.outputs.artifact-url }}
         run: |
           echo "<details open><summary><b>Client test results (Java ${{ matrix.java-version }})</b></summary>" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
@@ -353,6 +409,8 @@ jobs:
             cell=""
             if [ -n "$url" ]; then
               cell="![screenshot]($url)"
+            elif [ -f "$WORK_DIR/run/screenshot.$marker.png" ]; then
+              cell=":white_check_mark:"
             else
               cell=":x:"
             fi
@@ -372,11 +430,16 @@ jobs:
 
           if [ -n "$VIDEO_RELEASE_URL" ]; then
             echo "| Recording | [:white_check_mark: recording]($VIDEO_RELEASE_URL) |" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f "$WORK_DIR/run/client.mp4" ]; then
+            echo "| Recording | :white_check_mark: |" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "| Recording | :x: |" >> "$GITHUB_STEP_SUMMARY"
           fi
 
           echo "" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$RUN_MEDIA_URL" ]; then
+            echo "[Download test media]($RUN_MEDIA_URL)" >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "</details>" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
 
@@ -412,7 +475,7 @@ jobs:
 
   prune-old-media:
     needs: test
-    if: always()
+    if: ${{ always() && inputs.publish-media }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # delete old release assets

@@ -2,25 +2,37 @@ name: Daily modpack build
 
 on:
   workflow_dispatch:
+    inputs:
+      force_new_build:
+        description: Force new build
+        type: boolean
+        default: false
+      dry-run:
+        type: boolean
+        default: true
 
 concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: true
+  group: rolling-catalog-${{ inputs.dry-run && github.ref || 'master' }}
+  cancel-in-progress: false
+  queue: max
 
 jobs:
   build:
+    if: ${{ inputs.dry-run || github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-24.04
     outputs:
+      unchanged: ${{ steps.release-changes.outputs.unchanged }}
       today: ${{ steps.date.outputs.today }}
-      daily_non_daily_changelog_file: ${{ steps.release-info.outputs.daily_non_daily_changelog_file }}
-      changelog_name: ${{ steps.changelog-name.outputs.changelog_name }}
+      source-commit: ${{ steps.checkout.outputs.commit }}
+      bundle-id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       #  check-out repo and set-up python
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          ref: master
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install uv
@@ -36,11 +48,51 @@ jobs:
         id: date
         shell: bash
         run: |
-          echo "today=$(date --iso-8601)+${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          # Fork workflow run numbers are independent of the synced catalog.
+          build=$(jq -er '.latest + 1' automated-builds-metadata/daily.json)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "today=$(date --iso-8601)+$build" >> "$GITHUB_OUTPUT"
           echo "cachedate=$(date '+%G-w%V')" >> "$GITHUB_OUTPUT"
+
+      - name: Generate daily manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.NIGHTLY_GITHUB_TOKEN }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: uv run python -m daxxl.cli.generate_daily --id "${{ steps.date.outputs.build }}" --update-available
+
+      - name: Check for daily manifest changes
+        id: release-changes
+        if: ${{ !inputs.force_new_build }}
+        shell: uv run --locked python {0}
+        run: |
+          import os
+          from pathlib import Path
+
+          from daxxl.defs import Side
+          from daxxl.models.gtnh_release import parse_manifest
+          from daxxl.services.catalog_store import CatalogStore, read_object
+
+          assets = CatalogStore(Path.cwd()).load()
+
+          def release_selections(name):
+              release = parse_manifest(read_object(Path(f"releases/manifests/{name}.json")))
+              selected, errors = release.selections(assets)
+              if errors:
+                  raise ValueError(f"{name}: " + "; ".join(errors))
+              return release.config, {
+                  mod_id: (info.version, info.side)
+                  for mod_id, (_, info) in selected.items()
+                  if info.side != Side.NONE
+              }
+
+          # Generation moves the checked-in daily manifest to previous_daily.
+          if release_selections("daily") == release_selections("previous_daily"):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  print("unchanged=true", file=output)
 
       - name: Load cached mod zips
         id: load_mod_cache
+        if: steps.release-changes.outputs.unchanged != 'true'
         uses: actions/cache/restore@v5
         with:
           path: cache
@@ -49,22 +101,30 @@ jobs:
             daxxl-daily-${{ runner.os }}-
 
       - name: Build modpack archives
+        if: steps.release-changes.outputs.unchanged != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.NIGHTLY_GITHUB_TOKEN }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
-          uv run python -m daxxl.cli.generate_daily --id "${{ github.run_number }}" --update-available
+          # Assembly advances the last successful daily counter
+          previous_daily=$(jq -er '.latest_successful' automated-builds-metadata/daily.json)
           uv run python -m daxxl.cli.assemble_daily
+          changelog_name="changelog from daily $previous_daily to ${{ steps.date.outputs.build }}"
+          if [[ ! -f "releases/changelogs/daily builds/$changelog_name.md" ]]; then
+            echo "Missing $changelog_name.md" >&2
+            exit 1
+          fi
 
       - name: Save cached mod zips
         uses: actions/cache/save@v5
-        if: steps.load_mod_cache.outputs.cache-hit != 'true'
+        if: steps.release-changes.outputs.unchanged != 'true' && steps.load_mod_cache.outputs.cache-hit != 'true'
         with:
           path: cache
           key: daxxl-daily-${{ runner.os }}-${{ steps.date.outputs.cachedate }}
 
       - name: Retrieve last non-daily release name
-        id: release-info
+        if: steps.release-changes.outputs.unchanged != 'true'
         shell: bash
         run: |
           last_non_daily_release_name=$(jq -r '
@@ -82,59 +142,47 @@ jobs:
           changelog_file="./releases/changelogs/changelog from ${last_non_daily_release_name} to daily.md"
           echo "daily_non_daily_changelog_file=${changelog_file}" >> "$GITHUB_ENV"
           echo "last_non_daily_release_name=${last_non_daily_release_name}" >> "$GITHUB_ENV"
-          echo "daily_non_daily_changelog_file=${changelog_file}" >> "$GITHUB_OUTPUT"
 
       - name: Generate changelog between daily and last non-daily release
+        if: steps.release-changes.outputs.unchanged != 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.NIGHTLY_GITHUB_TOKEN }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
           uv run python -m daxxl.cli.generate_changelog --previous-release-name "$last_non_daily_release_name" daily > "$daily_non_daily_changelog_file"
 
       - name: Upload manifest job summary
         shell: bash
-        if: success() || failure()
+        if: (success() || failure()) && steps.release-changes.outputs.unchanged != 'true'
         continue-on-error: true
         run: |
           echo "## GTNH Daily build ${{ steps.date.outputs.today }}" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
 
-          echo "<details><summary><b>Github mods</b></summary>" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Mod | Version | Side |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | ------- | ---- |" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.github_mods | keys[] as $k | ["", $k, .[$k].version, .[$k].side, ""] | join(" | ") | ltrimstr(" ")' releases/manifests/daily.json | sort >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "</details>" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-
-          echo "<details><summary><b>External mods</b></summary>" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Mod | Version | Side |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| --- | ------- | ---- |" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '.external_mods | keys[] as $k | ["", $k, .[$k].version, .[$k].side, ""] | join(" | ") | ltrimstr(" ")' releases/manifests/daily.json | sort >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "</details>" >> "$GITHUB_STEP_SUMMARY"
+          jq -r -f scripts/manifest_summary.jq releases/manifests/daily.json >> "$GITHUB_STEP_SUMMARY"
 
       - name: Relocate built zips
+        if: steps.release-changes.outputs.unchanged != 'true'
         shell: bash
         run: |
           mv releases/zip/GT_New_Horizons_daily_Server_Java_8.zip "GTNH-daily-${{ steps.date.outputs.today }}-server-java8.zip"
           mv releases/zip/GT_New_Horizons_daily_Server_Java_17-26.zip "GTNH-daily-${{ steps.date.outputs.today }}-server-java17-26.zip"
           mv releases/multi_poly/GT_New_Horizons_daily_Java_8.zip "GTNH-daily-${{ steps.date.outputs.today }}-mmcprism-java8.zip"
           mv releases/multi_poly/GT_New_Horizons_daily_Java_17-26.zip "GTNH-daily-${{ steps.date.outputs.today }}-mmcprism-java17-26.zip"
+          mv releases/mobile/GT_New_Horizons_daily.mrpack "GTNH-daily-${{ steps.date.outputs.today }}-android-java17-26.mrpack"
 
-      # Pulls the newest changelog filename and stores it in an env variable
-      # so we can use it in the commit
-      - name: Retrieve Changelog Name
-        id: changelog-name
-        shell: bash
-        run: |
-          changelog_name=$(./scripts/newest_changelog.sh './releases/changelogs/daily builds')
-          echo "changelog_name=${changelog_name}" >> "$GITHUB_OUTPUT"
+      - name: Capture build delta
+        if: steps.release-changes.outputs.unchanged != 'true'
+        run: python3 scripts/rolling_delta.py capture daily build-delta
 
-      # Bundle everything the test/upload jobs need into a single internal artifact
+      - name: Package manifest release asset
+        if: steps.release-changes.outputs.unchanged != 'true'
+        run: zip -j gtnh-daily-${{ steps.date.outputs.today }}-manifest.json.zip releases/manifests/daily.json
+
       - name: Upload build bundle for downstream jobs
+        if: steps.release-changes.outputs.unchanged != 'true'
+        id: bundle
         uses: actions/upload-artifact@v7
         with:
           name: daily-build-bundle
@@ -143,18 +191,39 @@ jobs:
             GTNH-daily-${{ steps.date.outputs.today }}-server-java17-26.zip
             GTNH-daily-${{ steps.date.outputs.today }}-mmcprism-java8.zip
             GTNH-daily-${{ steps.date.outputs.today }}-mmcprism-java17-26.zip
+            GTNH-daily-${{ steps.date.outputs.today }}-android-java17-26.mrpack
+            gtnh-daily-${{ steps.date.outputs.today }}-manifest.json.zip
             releases/manifests/daily.json
-            releases/changelogs/
-            gtnh-assets.json
+            releases/manifests/previous_daily.json
+            build-delta/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
+
+
+  cancel-unchanged:
+    needs: build
+    if: ${{ !inputs.dry-run && needs.build.outputs.unchanged == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel run with no new release tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "No changes to the mod selections or config since the previous daily."
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+          # Keep the run active until GitHub applies the cancellation request.
+          sleep infinity
 
 
   test:
     needs: build
+    if: needs.build.outputs.unchanged != 'true'
     permissions:
-      contents: write # publish release
-    secrets: inherit
+      contents: write # Upper bound required by the reusable workflow; publish-media is off.
     uses: ./.github/workflows/modpack-test.yml
     with:
       bundle-name: daily-build-bundle
@@ -163,130 +232,117 @@ jobs:
       media-label: daily
       media-tag: daily-screenshots
       media-title: "Daily test media (90-day rolling store)"
+      publish-media: false
+      source-ref: ${{ needs.build.outputs.source-commit }}
+      bundle-id: ${{ needs.build.outputs.bundle-id }}
 
 
   notify-status:
-    needs: [build, test, upload]
-    if: ${{ always() }}
+    needs: [build, test, accept, upload]
+    if: ${{ always() && !inputs.dry-run && github.ref == 'refs/heads/master' && needs.build.outputs.unchanged != 'true' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Send Discord webhook with build status
-        shell: bash
-        continue-on-error: true
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BUILD_ID: ${{ needs.build.outputs.today }}
-          RUN_NUMBER: ${{ github.run_number }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          TEST_RESULT: ${{ needs.test.result }}
-          UPLOAD_RESULT: ${{ needs.upload.result }}
+      - name: Record daily build status
         run: |
-          set -euo pipefail
-          if [ -z "${DISCORD_WEBHOOK_URL:-}" ]; then
-            echo "DISCORD_WEBHOOK_URL secret not set, skipping notification"
-            exit 0
-          fi
-          timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          echo "Build ${{ needs.build.result }}, test ${{ needs.test.result }}, accept ${{ needs.accept.result }}, upload ${{ needs.upload.result }}" >> "$GITHUB_STEP_SUMMARY"
 
-          # Precedence: failure > cancelled > success
-          if [ "$BUILD_RESULT" = "failure" ] || [ "$TEST_RESULT" = "failure" ] || [ "$UPLOAD_RESULT" = "failure" ]; then
-            title="Daily Build Failure"
-            color=15548997
-            artifacts_field='[]'
-          elif [ "$BUILD_RESULT" = "cancelled" ] || [ "$TEST_RESULT" = "cancelled" ] || [ "$UPLOAD_RESULT" = "cancelled" ]; then
-            title="Daily Build Cancelled"
-            color=9807270
-            artifacts_field='[]'
-          else
-            title="Daily Build Success"
-            color=5763719
-            artifacts_field=$(jq -n --arg url "${RUN_URL}#artifacts" \
-              '[{ name: "Artifacts", value: ("[Download](" + $url + ")"), inline: true }]')
-          fi
-
-          payload=$(jq -n \
-            --arg title "$title" \
-            --argjson color "$color" \
-            --arg build "${BUILD_ID:-unknown}" \
-            --arg run_url "$RUN_URL" \
-            --arg run_number "$RUN_NUMBER" \
-            --arg ts "$timestamp" \
-            --argjson extra "$artifacts_field" \
-            '{
-              embeds: [{
-                title: $title,
-                color: $color,
-                fields: ([
-                  { name: "Build", value: $build, inline: true },
-                  { name: "Run", value: ("[#" + $run_number + "](" + $run_url + ")"), inline: true }
-                ] + $extra),
-                footer: { text: "GitHub Actions" },
-                timestamp: $ts
-              }]
-            }')
-          curl -fsS -X POST -H "Content-Type: application/json" -d "$payload" "$DISCORD_WEBHOOK_URL"
-
-  upload:
+  accept:
     needs: [build, test]
+    if: ${{ !inputs.dry-run && github.ref == 'refs/heads/master' && needs.build.outputs.unchanged != 'true' }}
     runs-on: ubuntu-24.04
-    env:
-      daily_non_daily_changelog_file: ${{ needs.build.outputs.daily_non_daily_changelog_file }}
-      changelog_name: ${{ needs.build.outputs.changelog_name }}
+    permissions: {}
+    outputs:
+      commit: ${{ steps.accept.outputs.commit }}
+      bundle-id: ${{ steps.accept.outputs.bundle-id }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           token: ${{ secrets.NIGHTLY_GITHUB_TOKEN }}
-          persist-credentials: true
           fetch-depth: 0
           ref: master
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.build.outputs.bundle-id }}
+          path: ${{ runner.temp }}/build-bundle
+      - name: Accept daily delta
+        id: accept
+        env:
+          BUNDLE_ID: ${{ needs.build.outputs.bundle-id }}
+        run: |
+          set -euo pipefail
+          : "${BUNDLE_ID:?Missing build bundle ID}"
+          bundle="$RUNNER_TEMP/build-bundle"
+          python3 scripts/rolling_delta.py apply daily "$bundle/build-delta"
+          for manifest in daily previous_daily; do
+            cmp "releases/manifests/$manifest.json" "$bundle/releases/manifests/$manifest.json"
+          done
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Accept fork daily ${{ needs.build.outputs.today }}"
+          git push origin HEAD:master
+          printf 'commit=%s\nbundle-id=%s\n' "$(git rev-parse HEAD)" "$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+
+  upload:
+    needs: [build, accept]
+    runs-on: ubuntu-24.04
+    # Publish artifacts only within this workflow run.
+    permissions: {}
+    steps:
+      - name: Record accepted bundle
+        env:
+          BUNDLE_ID: ${{ needs.accept.outputs.bundle-id }}
+          ACCEPTED_COMMIT: ${{ needs.accept.outputs.commit }}
+        run: |
+          : "${BUNDLE_ID:?Missing accepted bundle ID}" "${ACCEPTED_COMMIT:?Missing accepted commit}"
+          printf 'Accepted commit `%s` · build bundle `%s`\n' "$ACCEPTED_COMMIT" "$BUNDLE_ID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Download build bundle
         uses: actions/download-artifact@v7
         with:
-          name: daily-build-bundle
+          artifact-ids: ${{ needs.accept.outputs.bundle-id }}
 
-      # Upload the actual variants of the modpack now that we've tested them
       - name: Upload manifest
         uses: actions/upload-artifact@v7
         with:
           name: gtnh-daily-${{ needs.build.outputs.today }}-manifest.json
           path: releases/manifests/daily.json
+          overwrite: true
+          if-no-files-found: error
 
       - name: Upload server zip
         uses: actions/upload-artifact@v7
         with:
           path: GTNH-daily-${{ needs.build.outputs.today }}-server-java8.zip
           archive: false
+          overwrite: true
+          if-no-files-found: error
 
       - name: Upload modern java server zip
         uses: actions/upload-artifact@v7
         with:
           path: GTNH-daily-${{ needs.build.outputs.today }}-server-java17-26.zip
           archive: false
+          overwrite: true
+          if-no-files-found: error
 
       - name: Upload Prism zip
         uses: actions/upload-artifact@v7
         with:
           path: GTNH-daily-${{ needs.build.outputs.today }}-mmcprism-java8.zip
           archive: false
+          overwrite: true
+          if-no-files-found: error
 
       - name: Upload modern java Prism zip
         uses: actions/upload-artifact@v7
         with:
           path: GTNH-daily-${{ needs.build.outputs.today }}-mmcprism-java17-26.zip
           archive: false
+          overwrite: true
+          if-no-files-found: error
 
-      - name: Push daily changelog in commit to master
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config pull.rebase true
-          git add "$daily_non_daily_changelog_file"
-          git add "./releases/changelogs/daily builds"
-          git add ./releases/manifests/daily.json
-          git add ./gtnh-assets.json
-          git commit -m "Upload daily $changelog_name"
-          git push origin master
+      - name: Upload android built mrpack
+        uses: actions/upload-artifact@v7
+        with:
+          path: GTNH-daily-${{ needs.build.outputs.today }}-android-java17-26.mrpack
+          archive: false
+          overwrite: true
+          if-no-files-found: error
